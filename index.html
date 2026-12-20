@@ -107,6 +107,15 @@ td{padding:4px 8px;border-bottom:1px solid var(--line);font-family:var(--font-nu
 .close{font:600 1rem var(--font-body);border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:12px;min-height:46px;cursor:pointer}
 footer{font-size:.82rem;color:var(--muted);display:grid;gap:4px}
 @media(prefers-reduced-motion:reduce){.card{animation:none}}
+.fx{display:grid;gap:6px;border-top:1px dashed var(--line);padding-top:8px}
+.fxl{font-size:.85rem;color:var(--muted)}
+.fpair{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,5em);gap:8px;align-items:center}
+.fpair input{font:16px var(--font-num);padding:9px 12px;min-height:46px;border-radius:12px;border:1px solid var(--line);background:var(--surface);color:var(--ink);width:100%;direction:ltr}
+.fpair .outof{border-style:dashed}
+.fpair input.bad{outline:2px solid var(--accent)}
+.of{font-size:.85rem;color:var(--muted);white-space:nowrap}
+.fxe{font-size:.82rem;color:var(--accent);min-height:1em}
+.fxe:empty{display:none}
 </style>
 </head>
 <body>
@@ -170,6 +179,7 @@ const T={
   subtitle:"اختر الحرف اللي جاك في كل تقييم، وبعدها اضغط «احسب درجتي». خذ نفس، خطوة خطوة 🌿",
   calm:"لا تخاف، ما بيصير إلا المكتوب، والله ما يكتب إلا الخير. بس توكّل واسعى 🤍",
   calc:"احسب درجتي", ok:"تمام",
+  exactAsk:"تعرف درجتك بالضبط؟ اكتبها (اختياري)", outOf:"من", fErr:"هذي الدرجة مو F، لازم تكون أقل من 60%", badOut:"الدرجة أكبر من الدرجة الكاملة",
   foot1:"الأوزان والحدود من خطة مادة ENGL 214 لترم 261، والتقريب النهائي يرجع للقسم.",
   foot2:"حاسبة غير رسمية للمساعدة في التوقع فقط.",
   noFinal:"ما اختبرت الفاينل بعد", targetLbl:"الحرف اللي تبيه:",
@@ -197,6 +207,7 @@ const T={
   subtitle:"Pick the letter you got for each assessment, then tap “Calculate my grade”. Take a breath, one step at a time 🌿",
   calm:"Don't worry. Only what is written will happen, and God writes nothing but good. Just trust Him and keep trying 🤍",
   calc:"Calculate my grade", ok:"Got it",
+  exactAsk:"Know your exact score? Enter it (optional)", outOf:"out of", fErr:"That's not an F; it must be below 60%", badOut:"Score is higher than the full mark",
   foot1:"Weights and boundaries come from the ENGL 214 course outline for Term 261. Final rounding is up to the department.",
   foot2:"Unofficial calculator, for estimates only.",
   noFinal:"I haven't taken the final yet", targetLbl:"Target grade:",
@@ -229,7 +240,17 @@ const fmt=n=>(Math.round(n*100)/100).toString();
 const row=L=>SCALE.find(r=>r[0]===L);
 const letterOf=x=>(SCALE.find(r=>x>=r[1])||SCALE[8])[0];
 const opts=i=>`<option value="">—</option>`+(i.only?Object.keys(i.only):SCALE.map(r=>r[0])).map(L=>`<option value="${L}">${L}</option>`).join("");
-const span=(i,L)=>i.only?i.only[L]:row(L).slice(1);
+/* an F can carry the exact score; otherwise it counts as 0–59 */
+function exactF(i){
+  if(i.only||$(i.id).value!=="F")return null;
+  const sv=$(i.id+"_s").value.trim(), ov=$(i.id+"_o").value.trim();
+  if(sv==="")return null;
+  const s=parseFloat(sv), o=ov===""?100:parseFloat(ov);
+  if(isNaN(s)||isNaN(o)||o<=0||s<0||s>o)return {bad:"badOut"};
+  const p=s/o*100;
+  return p>=60?{bad:"fErr"}:{p};
+}
+const span=(i,L)=>{if(i.only)return i.only[L];const x=exactF(i);return x&&x.p!==undefined?[x.p,x.p]:row(L).slice(1)};
 
 $("groups").innerHTML=GROUPS.map(g=>`
   <div class="group">
@@ -238,6 +259,11 @@ $("groups").innerHTML=GROUPS.map(g=>`
       <div class="item">
         <label for="${i.id}"><span class="nm">${i.en}</span><span class="sub"><span data-n="${i.id}"></span><span class="w">${i.w}%</span></span></label>
         <select id="${i.id}">${opts(i)}</select>
+        ${i.only?"":`<div class="fx" id="${i.id}_fx" hidden>
+          <span class="fxl" data-t="exactAsk"></span>
+          <div class="fpair"><input type="number" id="${i.id}_s" inputmode="decimal" min="0" step="any"><span class="of" data-t="outOf"></span><input type="number" id="${i.id}_o" class="outof" inputmode="decimal" min="0" step="any" value="100"></div>
+          <span class="fxe" id="${i.id}_e"></span>
+        </div>`}
       </div>`).join("")}</div>
     ${g.id==="exams"?`<div class="planner">
       <label class="check"><input type="checkbox" id="noFinal"><span data-t="noFinal"></span></label>
@@ -249,12 +275,18 @@ $("track").innerHTML=[["F",50,60],["D",60,65],["D+",65,70],["C",70,75],["C+",75,
   .map(([L,a,b])=>`<div class="seg2" style="width:${(b-a)*2}%">${L}</div>`).join("")+`<div class="span" id="span"></div>`;
 
 const active=()=>ITEMS.filter(i=>!(i.id==="fin"&&$("noFinal").checked));
-const missing=()=>active().filter(i=>!$(i.id).value);
+const missing=()=>active().filter(i=>!$(i.id).value||(()=>{const x=exactF(i);return !!(x&&x.bad)})());
 
 function refresh(){
   const t=T[lang], noFinal=$("noFinal").checked;
   $("targetBox").hidden=!noFinal; $("fin").disabled=noFinal;
   ITEMS.forEach(i=>$(i.id).classList.toggle("set",!!$(i.id).value&&!(i.id==="fin"&&noFinal)));
+  ITEMS.filter(i=>!i.only).forEach(i=>{
+    const show=$(i.id).value==="F"&&!(i.id==="fin"&&noFinal);
+    $(i.id+"_fx").hidden=!show;
+    const x=show?exactF(i):null, e=$(i.id+"_e");
+    e.textContent=x&&x.bad?t[x.bad]:""; $(i.id+"_s").classList.toggle("bad",!!(x&&x.bad));
+  });
   $("rTitle").textContent=noFinal?t.rNeed:t.rGrade;
   const m=missing();
   $("missingBox").hidden=!m.length;
@@ -323,7 +355,7 @@ function applyLang(){
   refresh();
 }
 
-ITEMS.forEach(i=>$(i.id).addEventListener("change",refresh));
+ITEMS.forEach(i=>{$(i.id).addEventListener("change",refresh);if(!i.only){$(i.id+"_s").addEventListener("input",refresh);$(i.id+"_o").addEventListener("input",refresh)}});
 $("noFinal").addEventListener("change",refresh);
 $("chips").addEventListener("click",e=>{const b=e.target.closest("[data-go]");if(b){const s=$(b.dataset.go);s.scrollIntoView({block:"center",behavior:"smooth"});s.focus()}});
 $("calcBtn").addEventListener("click",calculate);
